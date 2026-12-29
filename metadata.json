@@ -1,0 +1,6 @@
+{
+  "name": "hey Dude",
+  "description": "Connect. Chat. Share. Together. Modern Android messaging powered by Supabase Phone OTP, real-time chats, groups, voice notes, status updates, and calls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
