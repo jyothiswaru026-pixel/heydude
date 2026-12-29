@@ -64,13 +64,23 @@ export function extractFriendlyError(body, status) {
 }
 
 export class SupabaseWebClient {
-  constructor() {
-    this.session = this.loadSession();
+  constructor(options = {}) {
+    this.authOptions = {
+      persistSession: options.persistSession ?? true,
+      autoRefreshToken: options.autoRefreshToken ?? true,
+      detectSessionInUrl: options.detectSessionInUrl ?? true
+    };
+    this.session = this.authOptions.persistSession ? this.loadSession() : null;
     this.refreshPromise = null;
+    this.autoRefreshTimer = null;
     this.onSessionExpired = null;
+    if (this.session && this.authOptions.autoRefreshToken) {
+      this.scheduleAutoRefresh(this.session);
+    }
   }
 
   loadSession() {
+    if (typeof localStorage === "undefined") return null;
     try {
       const raw = localStorage.getItem(SESSION_KEY);
       if (!raw) return null;
@@ -83,12 +93,62 @@ export class SupabaseWebClient {
 
   setSession(session) {
     this.session = session;
-    try {
-      if (session) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-      else localStorage.removeItem(SESSION_KEY);
-    } catch {
-      // Ignore storage quota errors
+    clearTimeout(this.autoRefreshTimer);
+    this.autoRefreshTimer = null;
+    if (this.authOptions.persistSession && typeof localStorage !== "undefined") {
+      try {
+        if (session) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+        else localStorage.removeItem(SESSION_KEY);
+      } catch {
+        console.warn("[hey Dude] Could not persist Supabase session in localStorage.");
+      }
     }
+    if (session && this.authOptions.autoRefreshToken) {
+      this.scheduleAutoRefresh(session);
+    }
+  }
+
+  scheduleAutoRefresh(session) {
+    clearTimeout(this.autoRefreshTimer);
+    if (!session || typeof setTimeout === "undefined") return;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const delaySec = Math.max(15, Number(session.expiresAtEpochSec || 0) - nowSec - 60);
+    this.autoRefreshTimer = setTimeout(() => {
+      if (this.session?.refreshToken) {
+        this.refreshSession(this.session.refreshToken);
+      }
+    }, Math.min(delaySec * 1000, 2147483000));
+  }
+
+  detectSessionInUrl() {
+    if (!this.authOptions.detectSessionInUrl || typeof window === "undefined") return false;
+    const rawHash = String(window.location.hash || "").replace(/^#/, "");
+    if (!rawHash || !rawHash.includes("access_token=")) return false;
+    const params = new URLSearchParams(rawHash);
+    const accessToken = params.get("access_token");
+    const refreshToken = params.get("refresh_token");
+    if (!accessToken || !refreshToken) return false;
+    const expiresIn = Number(params.get("expires_in") || 3600);
+    const expiresAt = Math.floor(Date.now() / 1000) + expiresIn;
+    let userId = "";
+    let phone = "";
+    try {
+      const jwtPayload = JSON.parse(atob(accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+      userId = String(jwtPayload?.sub || "");
+      phone = normalizePhoneE164(jwtPayload?.phone || "");
+    } catch {
+      return false;
+    }
+    if (!userId) return false;
+    this.setSession({ accessToken, refreshToken, expiresAtEpochSec: expiresAt, userId, phone });
+    // Remove tokens from browser URL bar immediately for security
+    try {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    } catch {
+      // Ignore history restriction
+    }
+    console.info("[hey Dude] Detected and persisted Supabase session from URL.");
+    return true;
   }
 
   isSessionExpired(session = this.session, skewSec = 45) {
@@ -132,6 +192,7 @@ export class SupabaseWebClient {
           body: JSON.stringify({ refresh_token: refreshToken })
         });
         if (!resp.ok) {
+          console.warn(`[hey Dude] Session refresh rejected (HTTP ${resp.status}).`);
           if ([400, 401, 403].includes(resp.status)) {
             this.setSession(null);
             this.onSessionExpired?.();
@@ -142,7 +203,7 @@ export class SupabaseWebClient {
         if (parsed) this.setSession(parsed);
         return parsed;
       } catch {
-        // Preserve cached session on transient offline errors
+        console.warn("[hey Dude] Network error during session refresh; keeping cached session.");
         return null;
       } finally {
         this.refreshPromise = null;
@@ -495,3 +556,30 @@ export class SupabaseRealtimeWeb {
     }
   }
 }
+
+let singletonClient = null;
+
+/**
+ * Returns the single shared SupabaseWebClient instance for the app lifecycle.
+ * Configured with persistSession, autoRefreshToken, and detectSessionInUrl enabled.
+ */
+export function getSupabaseClient() {
+  if (!singletonClient) {
+    singletonClient = new SupabaseWebClient({
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true
+    });
+  }
+  return singletonClient;
+}
+
+export function resetSupabaseClient() {
+  if (singletonClient) {
+    clearTimeout(singletonClient.autoRefreshTimer);
+    singletonClient.autoRefreshTimer = null;
+  }
+  singletonClient = null;
+  return getSupabaseClient();
+}
+

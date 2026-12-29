@@ -1,4 +1,9 @@
-import { clearBrowserSupabaseConfig, getSupabaseConfig, saveBrowserSupabaseConfig } from "./config.js";
+import {
+  clearBrowserSupabaseConfig,
+  getSupabaseConfig,
+  getSupabaseConfigDiagnostics,
+  saveBrowserSupabaseConfig
+} from "./config.js";
 import {
   SUPPORTED_COUNTRIES,
   avatarColorFor,
@@ -10,7 +15,7 @@ import {
   normalizeLocalDigits,
   safeUrl
 } from "./phone.js";
-import { SupabaseRealtimeWeb, SupabaseWebClient } from "./supabase.js";
+import { SupabaseRealtimeWeb, getSupabaseClient } from "./supabase.js";
 
 const PREFS_KEY = "heydude_web_prefs_v1";
 const THEMES = [
@@ -37,7 +42,7 @@ const appEl = document.getElementById("app");
 const toastRoot = document.getElementById("toast-root");
 const modalRoot = document.getElementById("modal-root");
 
-const client = new SupabaseWebClient();
+const client = getSupabaseClient();
 const realtime = new SupabaseRealtimeWeb(client, handleRealtimeEvent);
 
 function loadPrefs() {
@@ -168,11 +173,25 @@ function startCooldown(seconds = 60) {
 
 async function bootstrap() {
   const cfg = getSupabaseConfig();
-  if (!cfg.isConfigured || !client.session) {
+  const diag = getSupabaseConfigDiagnostics();
+  console.info("[hey Dude] Supabase init diagnostics:", diag);
+
+  if (!cfg.isConfigured) {
+    console.warn("[hey Dude] Supabase configuration missing or invalid. Waiting for setup.");
     state.gate = "login";
     render();
     return;
   }
+
+  // Automatically pick up auth session tokens from URL hash when present (detectSessionInUrl: true).
+  client.detectSessionInUrl();
+
+  if (!client.session) {
+    state.gate = "login";
+    render();
+    return;
+  }
+
   const userRes = await client.getUser();
   if (!userRes.ok) {
     if (userRes.code === 401 || userRes.code === 403) {
@@ -309,7 +328,7 @@ function openConfigModal() {
       render();
     };
   }
-  document.getElementById("cfg-form").onsubmit = (e) => {
+  document.getElementById("cfg-form").onsubmit = async (e) => {
     e.preventDefault();
     try {
       saveBrowserSupabaseConfig(
@@ -318,8 +337,8 @@ function openConfigModal() {
       );
       closeModal();
       state.error = "";
-      toast("Supabase project connected.", "success");
-      render();
+      toast("Supabase project connected and saved.", "success");
+      await bootstrap();
     } catch (err) {
       document.getElementById("cfg-err").innerHTML = `<div class="alert alert-error">${escapeHtml(err.message)}</div>`;
     }
