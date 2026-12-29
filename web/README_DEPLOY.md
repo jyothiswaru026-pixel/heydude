@@ -1,32 +1,26 @@
-# hey Dude — Web Deployment Guide
+# hey Dude — Web & GitHub Pages Deployment Guide
 
 This repository contains **both**:
-- **Native Android App** at the repository root (`app/`, `gradle/`, `build.gradle.kts`, `settings.gradle.kts`) — **preserved untouched**.
-- **Responsive Web App** inside `web/` (`index.html`, `styles.css`, `js/`, `package.json`, `build.mjs`).
+- **Native Android App** (`app/`, `gradle/`, `build.gradle.kts`, `settings.gradle.kts`) — **preserved untouched**.
+- **Responsive Web App** powered by root `/index.html` + `/web/` (relative paths configured for **`/heydude/`** on GitHub Pages).
 
-## Environment Variables
-Configure these public variables on your hosting provider (never use a `service_role` or secret key):
-- `SUPABASE_URL` (or `VITE_SUPABASE_URL`)
-- `SUPABASE_ANON_KEY` (or `VITE_SUPABASE_ANON_KEY`)
+## Option 1: GitHub Pages via GitHub Actions (Recommended)
+1. Push this repository (including root `index.html`, `404.html`, `.nojekyll`, `.github/workflows/pages.yml`, and `web/`) to GitHub on branch `main`.
+2. In your GitHub repo, open **Settings → Pages**.
+3. Under **Build and deployment → Source**, choose **GitHub Actions**.
+4. Open **Settings → Secrets and variables → Actions** and add:
+   - `SUPABASE_URL` (e.g. `https://YOUR_PROJECT_REF.supabase.co`)
+   - `SUPABASE_ANON_KEY` (your publishable / anon key — **never** `service_role`)
+5. Run the **Deploy hey Dude Web to GitHub Pages** workflow (or push to `main`).
+6. Your live site publishes to **`https://<your-username>.github.io/heydude/`**.
 
-## Deploy to Vercel
-1. Import this GitHub repository in Vercel.
-2. Set **Root Directory** to `web`.
-3. Add `SUPABASE_URL` and `SUPABASE_ANON_KEY` in **Project Settings → Environment Variables**.
-4. Vercel uses `web/vercel.json` (`npm run build` → `dist`) automatically. Click **Deploy**.
+## Option 2: GitHub Pages from Branch Root
+1. Open **Settings → Pages**.
+2. Set **Source** to **Deploy from a branch** → branch `main` → folder **`/ (root)`**, then click **Save**.
+3. GitHub Pages serves root `/index.html` using relative `./web/...` asset paths (with `.nojekyll` and `404.html`), loading cleanly at `https://<your-username>.github.io/heydude/`.
+4. Because static branch hosting does not inject env vars, open the app and click **Configure Supabase** (or enter your public URL + publishable key in the browser connection modal).
 
-## Deploy to Netlify
-1. Connect this GitHub repository in Netlify.
-2. Set **Base directory** to `web`, **Build command** to `npm run build`, and **Publish directory** to `dist`.
-3. Add `SUPABASE_URL` and `SUPABASE_ANON_KEY` under **Site configuration → Environment variables**.
-4. Click **Deploy site**.
-
-## Deploy to Cloudflare Pages
-1. Connect the GitHub repo, set **Root directory** to `web`.
-2. Build command: `npm run build`, Output directory: `dist`.
-3. Add `SUPABASE_URL` and `SUPABASE_ANON_KEY`, then deploy.
-
-## Supabase Auth & RLS Checklist
-- Add your deployed website URL to **Supabase → Authentication → URL Configuration → Site URL / Redirect URLs**.
-- Ensure `public.profiles` has RLS policies allowing authenticated users to `SELECT`, `INSERT`, and `UPDATE` their own row (`auth.uid() = id`).
-- For test OTP login, keep numbers in **Authentication → Providers → Phone → Test Phone Numbers and OTPs** with no `+` or spaces and a future expiration date.
+## Supabase Setup Checklist
+1. Open **Supabase → Authentication → URL Configuration** and add `https://<your-username>.github.io/heydude/` to **Site URL / Redirect URLs**.
+2. Confirm `public.profiles` has RLS policies allowing authenticated users to `SELECT`, `INSERT`, and `UPDATE` where `auth.uid() = id`.
+3. For private and group chats, run the SQL migrations in `supabase/migrations/` in your Supabase SQL Editor so `conversations`, `conversation_members`, `messages`, `statuses`, `calls`, and the direct/group RPCs exist.

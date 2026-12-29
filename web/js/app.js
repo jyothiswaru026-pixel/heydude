@@ -326,6 +326,71 @@ function openConfigModal() {
   };
 }
 
+function extractConvId(data) {
+  if (typeof data === "string") return data;
+  if (Array.isArray(data) && data[0]) return typeof data[0] === "string" ? data[0] : data[0].id || null;
+  if (data && typeof data === "object") return data.id || null;
+  return null;
+}
+
+function openNewChatModal() {
+  modalRoot.innerHTML = `<div class="modal-backdrop" id="dm-backdrop">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="dm-title">
+      <div class="modal-header">
+        <h3 id="dm-title">New Private Chat</h3>
+        <button class="icon-btn" id="dm-close" aria-label="Close">✕</button>
+      </div>
+      <div class="auth-form">
+        <div>
+          <label class="field-label" for="dm-search">Find a user by name or @username</label>
+          <input id="dm-search" class="text-input" placeholder="Search registered users..." autofocus />
+        </div>
+        <div id="dm-results" style="max-height:240px;overflow-y:auto;">
+          <div class="empty-list">Type a name or username to start a private Supabase chat.</div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+  document.getElementById("dm-close").onclick = closeModal;
+  document.getElementById("dm-backdrop").onclick = (e) => {
+    if (e.target.id === "dm-backdrop") closeModal();
+  };
+  let timer = null;
+  document.getElementById("dm-search").oninput = (e) => {
+    const q = e.target.value.trim();
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const box = document.getElementById("dm-results");
+      if (!q) {
+        box.innerHTML = `<div class="empty-list">Type a name or username to start a private Supabase chat.</div>`;
+        return;
+      }
+      const res = await client.searchUsers(q, state.session.userId);
+      if (!res.ok || !Array.isArray(res.data)) {
+        box.innerHTML = `<div class="alert alert-error">${escapeHtml(res.error || "Could not search users.")}</div>`;
+        return;
+      }
+      box.innerHTML = res.data.map((u) => `
+        <button class="list-item" data-dm-peer="${escapeHtml(u.id)}">
+          ${renderAvatar(u.full_name || u.username, u.avatar_url, "avatar-sm")}
+          <div class="item-meta">
+            <div class="item-title">${escapeHtml(u.full_name || u.username)}</div>
+            <div class="item-sub">@${escapeHtml(u.username)}</div>
+          </div>
+        </button>`).join("") || `<div class="empty-list">No matching users found.</div>`;
+      box.querySelectorAll("[data-dm-peer]").forEach((btn) => {
+        btn.onclick = async () => {
+          const dmRes = await client.createDirectConversation(btn.dataset.dmPeer);
+          if (!dmRes.ok) return toast(dmRes.error, "error");
+          closeModal();
+          state.activeConvId = extractConvId(dmRes.data);
+          await refreshAppData();
+        };
+      });
+    }, 240);
+  };
+}
+
 function openNewGroupModal() {
   modalRoot.innerHTML = `<div class="modal-backdrop" id="grp-backdrop">
     <div class="modal-card" role="dialog" aria-modal="true">
@@ -382,6 +447,8 @@ function openNewGroupModal() {
     }
     closeModal();
     toast("Group created!", "success");
+    const newId = extractConvId(res.data);
+    if (newId) state.activeConvId = newId;
     await refreshAppData();
   };
 }
@@ -752,7 +819,8 @@ function renderSidebarContent() {
     const convsHtml = state.conversations.length
       ? state.conversations.map((m) => {
           const c = m.conversations || {};
-          const title = c.title || "Conversation";
+          const title = c.title || (c.type === "group" ? "Group Chat" : "Private Chat");
+          const kindLabel = c.type === "group" ? "Group" : "Private";
           const active = state.activeConvId === m.conversation_id;
           return `<button class="list-item ${active ? "active" : ""}" data-open-conv="${escapeHtml(m.conversation_id)}">
             ${renderAvatar(title, c.avatar_path)}
@@ -762,13 +830,13 @@ function renderSidebarContent() {
                 <span class="item-time">${escapeHtml(formatShortTime(c.last_message_at))}</span>
               </div>
               <div class="item-bottom">
-                <span class="item-sub">${escapeHtml(c.last_message_preview || "Tap to start chatting")}</span>
+                <span class="item-sub">${escapeHtml(c.last_message_preview || `${kindLabel} chat — tap to message`)}</span>
                 ${m.unread_count > 0 ? `<span class="badge">${m.unread_count}</span>` : ""}
               </div>
             </div>
           </button>`;
         }).join("")
-      : `<div class="empty-list">No conversations yet.<br/>Search a username above or create a group to start messaging.</div>`;
+      : `<div class="empty-list">No conversations yet.<br/>Tap <strong>Chat</strong> for a private chat or <strong>＋</strong> to create a group.</div>`;
 
     return `<div class="search-strip">
       <input id="global-search" class="search-input" type="search" placeholder="Search people by name or @username..." value="${escapeHtml(state.searchQuery)}" />
@@ -908,6 +976,7 @@ function renderApp() {
           <span>hey Dude</span>
         </div>
         <div style="display:flex;">
+          <button class="icon-btn" id="new-chat-btn" title="New Private Chat" aria-label="New Private Chat">💬</button>
           <button class="icon-btn" id="new-group-btn" title="New Group" aria-label="New Group">＋</button>
           <button class="icon-btn" id="refresh-btn" title="Refresh" aria-label="Refresh">↻</button>
         </div>
@@ -927,6 +996,7 @@ function renderApp() {
     ${renderMainPane()}
   </div>`;
 
+  document.getElementById("new-chat-btn").onclick = openNewChatModal;
   document.getElementById("new-group-btn").onclick = openNewGroupModal;
   document.getElementById("refresh-btn").onclick = () => refreshAppData();
   appEl.querySelectorAll("[data-tab]").forEach((btn) => {
@@ -965,7 +1035,7 @@ function renderApp() {
       if (!res.ok) return toast(res.error, "error");
       state.searchQuery = "";
       state.userResults = [];
-      state.activeConvId = typeof res.data === "string" ? res.data : res.data?.id || null;
+      state.activeConvId = extractConvId(res.data);
       await refreshAppData();
     };
   });
