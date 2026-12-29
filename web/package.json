@@ -1,0 +1,14 @@
+{
+  "name": "heydude-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Responsive web companion for hey Dude powered by Supabase Phone OTP and Realtime.",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node --check build.mjs && node --check js/config.js && node --check js/phone.js && node --check js/supabase.js && node --check js/app.js && node --check js/runtime-config.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
